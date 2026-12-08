@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, ArrowLeft, ArrowLeftRight, Camera, Check, ChevronDown, CircleAlert, ImagePlus, Layers, LoaderCircle, Minus, Plus, RefreshCw, ScanLine, Settings2, SwitchCamera, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeft, ArrowLeftRight, Camera, Check, CircleAlert, ImagePlus, Layers, LoaderCircle, Minus, Plus, RefreshCw, ScanLine, Settings2, SwitchCamera, X } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { connect, errorText, restore, type Config, type Health, type Result } from './api'
 
@@ -120,7 +120,7 @@ export default function App(){
         {result?<div className="bottom-actions">
           <div className="result-meta"><div><b>{result.model.name}</b><small>{validated?'Validation-selected model':busy?'Available result':'Selected result'} · {duration(result.inference??result.elapsed)} · {result.width??'?'} × {result.height??'?'}</small></div>{stage==='results'&&<Button variant="outline" onClick={()=>setStage('compare')}><Layers size={17}/> Compare</Button>}</div>
           <Button className="primary-action" asChild><a href={restored||undefined} download={filename}><ArrowDownToLine size={19}/> Download restored image</a></Button>
-          <details className="safety-note"><summary>Check the original writing <ChevronDown size={14}/></summary><p>Restoration can alter or invent strokes. The validated model is selected globally, not scored on this photograph. Verify text and equations against the original.</p></details>
+          <p className="safety-note">AI restoration may alter writing. Verify important details against the original.</p>
         </div>:!busy?<div className="bottom-actions"><p className="small-note">No restoration completed. Check the errors above.</p><Button className="primary-action" onClick={()=>setStage('review')}>Try again</Button></div>:<p className="small-note">Results appear as each model finishes. CPU inference can be slow.</p>}
       </>}
     </main>
