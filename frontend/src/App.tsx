@@ -40,20 +40,23 @@ function Comparison({file,result}:{file:File;result:Result}) {
     <p className="text-xs text-muted mt-2">Zoom in, then scroll or swipe to inspect small strokes. The comparison aligns the resized restoration to the original display.</p>
   </div>
 }
-function ResultTab({result,active,onClick}:{result:Result;active:boolean;onClick:()=>void}) {
+function ResultTab({result,active,recommended,onClick}:{result:Result;active:boolean;recommended:boolean;onClick:()=>void}) {
   const url=useUrl(result.blob)
   return <button className={'result-tab '+(active?'selected':'')} aria-pressed={active} onClick={onClick}>
-    <img src={url} alt="" loading="lazy"/><span><strong>{result.model.name}</strong><small>{formatTime(result.inference??result.elapsed)} · {result.width??'?'} × {result.height??'?'}</small></span>{active&&<Check size={16}/>}
+    <img src={url} alt="" loading="lazy"/><span><strong>{result.model.name}</strong>{recommended&&<small className="research-label">Validation-selected</small>}<small>{formatTime(result.inference??result.elapsed)} · {result.width??'?'} × {result.height??'?'}</small></span>{active&&<Check size={16}/>}
   </button>
 }
 export default function App(){
   const [file,setFile]=useState<File|null>(null),[config,setConfig]=useState<Config|null>(null),[health,setHealth]=useState<Health|null>(null)
   const [connection,setConnection]=useState('Connecting to the inference server…'),[connected,setConnected]=useState(false),[checking,setChecking]=useState(false)
-  const [selected,setSelected]=useState('resnet18_cgan'),[results,setResults]=useState<Result[]>([]),[active,setActive]=useState('')
+  const [selected,setSelected]=useState('all'),[results,setResults]=useState<Result[]>([]),[active,setActive]=useState('')
   const [errors,setErrors]=useState<string[]>([]),[uploadError,setUploadError]=useState(''),[busy,setBusy]=useState(false),[current,setCurrent]=useState(''),[finished,setFinished]=useState(0),[total,setTotal]=useState(0)
   const [elapsed,setElapsed]=useState(0),[drag,setDrag]=useState(false),[install,setInstall]=useState<InstallPrompt|null>(null)
-  const fileInput=useRef<HTMLInputElement>(null),cameraInput=useRef<HTMLInputElement>(null),stop=useRef(false),running=useRef(false)
+  const fileInput=useRef<HTMLInputElement>(null),cameraInput=useRef<HTMLInputElement>(null),stop=useRef(false),running=useRef(false),manualChoice=useRef(false)
   const original=useUrl(file),result=results.find(r=>r.model.id===active)||results[0],downloadUrl=useUrl(result?.blob)
+  const recommended=config?.models.find(m=>m.id===config.research_default)
+  const compareRun=total>1
+  const isRecommended=result?.model.id===config?.research_default
   async function check() {
     setChecking(true)
     try{const data=await connect();setConfig(data.config);setHealth(data.health);setConnected(true);setConnection('Inference server connected');setSelected(old=>old==='all'||data.config.models.some(m=>m.id===old)?old:data.config.default_model)}
@@ -66,11 +69,12 @@ export default function App(){
   function clear(){if(running.current)return;setFile(null);setResults([]);setActive('');setErrors([]);setUploadError('');setFinished(0);setTotal(0)}
   async function run(){
     if(!file||!config||!connected||running.current)return
-    const models=selected==='all'?config.models:config.models.filter(m=>m.id===selected)
+    const priority=(id:string)=>id===config.default_model?0:id===config.research_default?1:2
+    const models=selected==='all'?[...config.models].sort((a,b)=>priority(a.id)-priority(b.id)):config.models.filter(m=>m.id===selected)
     if(!models.length)return
-    running.current=true;stop.current=false;setBusy(true);setErrors([]);setResults([]);setActive('');setFinished(0);setTotal(models.length)
+    running.current=true;stop.current=false;manualChoice.current=false;setBusy(true);setErrors([]);setResults([]);setActive('');setFinished(0);setTotal(models.length)
     try {for(const m of models){if(stop.current)break;setCurrent(m.name)
-      try{const next=await restore(file,m);setResults(old=>[...old,next]);setActive(old=>old||m.id)}
+      try{const next=await restore(file,m);setResults(old=>[...old,next]);setActive(old=>!manualChoice.current&&m.id===config.research_default?m.id:old||m.id)}
       catch(e){setErrors(old=>[...old,m.name+': '+errorText(e)])}
       finally{setFinished(n=>n+1)}
     }} finally {running.current=false;setBusy(false);setCurrent('')}
@@ -81,7 +85,7 @@ export default function App(){
       <div className="flex items-center gap-2">{install&&<Button variant="outline" onClick={async()=>{await install.prompt();await install.userChoice;setInstall(null)}}><ArrowDownToLine size={16}/><span className="hidden sm:inline">Install app</span></Button>}<span className={'connection '+(connected?'online':'offline')} title={connection}><span/>{checking?'Checking':connected?'Connected':'Offline'}</span><Button variant="ghost" aria-label="Reconnect to backend" onClick={()=>void check()} disabled={checking}><RefreshCw size={16} className={checking?'animate-spin':''}/></Button></div>
     </div></header>
     <main className="mx-auto max-w-[1360px] px-4 sm:px-7 py-7 lg:py-10">
-      <div className="hero"><div className="eyebrow"><Sparkles size={14}/> IMAGE RESTORATION WORKSPACE</div><h1>Make the writing<br className="hidden sm:block"/> easier to read.</h1><p>Reduce reflections in whiteboard photographs, compare three trained AI models, and inspect the details before downloading.</p><div className="hero-meta"><span>3 model families</span><span>Preserve original content</span><span>PNG export</span></div></div>
+      <div className="hero"><div className="eyebrow"><Sparkles size={14}/> IMAGE RESTORATION WORKSPACE</div><h1>Make whiteboard writing easier to read.</h1><p>Capture or upload a whiteboard photograph once. Compare three restoration approaches and download the result that preserves your writing best.</p><div className="hero-meta"><span>3 model families</span><span>Compare with original</span><span>PNG export</span></div></div>
       {!connected&&<div className="notice mb-5" role="alert"><CloudOff size={20}/><div><strong>Inference server unavailable</strong><p>{connection}. Start the FastAPI backend, then use the reconnect button. The interface can open offline; restoration requires the server.</p></div></div>}
       {connected&&config&&<div className="profile mb-5"><span className="flex gap-2 items-center"><span className="status-dot"/><strong>{config.profile==='preview'?'CPU preview':config.profile==='research'?'Research settings':config.profile}</strong><span className="hidden sm:inline">· {health?.device} · {config.settings.max_edge}px maximum edge</span></span><span>{config.profile==='preview'?'Reduced-resolution local testing':'Configured backend inference'}</span></div>}
       <div className="workspace">
@@ -93,18 +97,20 @@ export default function App(){
             <div className="grid grid-cols-2 gap-2 mt-3"><Button variant="outline" onClick={()=>fileInput.current?.click()} disabled={busy}><ImagePlus size={16}/> Upload</Button><Button variant="outline" onClick={()=>cameraInput.current?.click()} disabled={busy}><Camera size={16}/> Camera</Button></div>
             {uploadError&&<p className="error mt-2" role="alert">{uploadError}</p>}
           </section>
-          <section className="panel"><div className="section-title"><span>02</span><h2>Restoration model</h2></div><div className="space-y-2">
-            {(config?.models||[]).map(m=><label key={m.id} className={'model-option '+(selected===m.id?'selected':'')}><input type="radio" name="model" value={m.id} checked={selected===m.id} onChange={()=>setSelected(m.id)} disabled={busy}/><div><strong>{m.name}</strong><small>{m.family} · {m.id==='resnet18_cgan'?'Fast option':m.id==='residual_ddpm'?'Iterative denoising':'Attention-based restoration'}</small></div>{m.id===config?.default_model&&<span className="tag">Default</span>}</label>)}
-            {config&&<label className={'model-option '+(selected==='all'?'selected':'')}><input type="radio" name="model" checked={selected==='all'} onChange={()=>setSelected('all')} disabled={busy}/><div><strong className="flex items-center gap-1"><Layers size={15}/> Compare all three</strong><small>Run sequentially · longer processing</small></div></label>}
+          <section className="panel"><div className="section-title"><span>02</span><h2>Restoration mode</h2></div><div className="space-y-2">
+            {config&&<label className={'model-option compare-option '+(selected==='all'?'selected':'')}><input type="radio" name="model" checked={selected==='all'} onChange={()=>setSelected('all')} disabled={busy}/><div><strong className="flex items-center gap-1"><Layers size={15}/> Compare all three</strong><small>Full research workflow · results appear as each model finishes</small></div></label>}
+            <p className="text-xs text-muted pt-2">Or run one model for a quicker individual check:</p>
+            {(config?.models||[]).map(m=><label key={m.id} className={'model-option '+(selected===m.id?'selected':'')}><input type="radio" name="model" value={m.id} checked={selected===m.id} onChange={()=>setSelected(m.id)} disabled={busy}/><div><strong>{m.name}</strong><small>{m.family} · {m.id==='resnet18_cgan'?'Fast option':m.id==='residual_ddpm'?'Iterative denoising':'Attention-based restoration'}</small></div>{m.id===config?.research_default?<span className="tag">Validated</span>:m.id===config?.default_model?<span className="tag">Fast</span>:null}</label>)}
             {!config&&<p className="text-sm text-muted">Connect to the backend to load available models.</p>}
           </div><Button className="mt-4 w-full min-h-[50px]" onClick={()=>void run()} disabled={!file||!connected||busy}>{busy?<LoaderCircle size={19} className="animate-spin"/>:<Sparkles size={19}/>} {busy?'Restoring…':selected==='all'?'Compare models':'Restore photograph'}{!busy&&<ChevronRight size={18}/>}</Button>
+            {selected==='all'&&config?.profile==='preview'&&<p className="text-xs text-muted mt-3">CPU preview may take several minutes, especially diffusion and transformer inference. Choose the GAN alone for a faster check.</p>}
             <p className="text-xs text-muted mt-3">Photos are sent to the configured inference server for processing. Avoid uploading sensitive information.</p>
           </section>
         </aside>
         <section className="panel results-panel"><div className="flex flex-wrap justify-between gap-3 items-start"><div className="section-title mb-0"><span>03</span><h2>Restoration results</h2></div>{result&&<Button variant="outline" asChild><a href={downloadUrl||undefined} download={(file?.name.replace(/\.[^.]+$/,'')||'whiteboard')+'-'+result.model.id+'.png'}><ArrowDownToLine size={17}/> Download PNG</a></Button>}</div>
           {busy&&<div className="processing" role="status" aria-live="polite"><LoaderCircle size={21} className="animate-spin shrink-0"/><div className="flex-1"><strong>Processing {current}</strong><p>{finished} of {total} finished · {formatTime(elapsed)} elapsed. CPU inference can take several minutes.</p></div>{total>1&&<Button variant="outline" onClick={()=>{stop.current=true;setErrors(old=>[...old,'Remaining models will be skipped after the current request.'])}}>Stop after current</Button>}</div>}
           {errors.map((e,i)=><div key={i} className="notice mt-3" role="alert"><CircleAlert size={18}/><p>{e}</p></div>)}
-          {result&&file?<><div className="result-tabs">{results.map(r=><ResultTab key={r.model.id} result={r} active={r.model.id===result.model.id} onClick={()=>setActive(r.model.id)}/>)}</div><Comparison file={file} result={result}/><div className="metric-grid"><div><small>Inference time</small><strong>{result.inference===null?'Not reported':formatTime(result.inference)}</strong></div><div><small>Request time</small><strong>{formatTime(result.elapsed)}</strong></div><div><small>Output resolution</small><strong>{result.width&&result.height?result.width+' × '+result.height:'Not reported'}</strong></div></div></>:<div className="empty-result">{file?<><img src={original} alt="Original input awaiting restoration" className="max-h-[310px] max-w-full object-contain rounded-xl"/><strong>{busy?'Restoration in progress':'Original photograph ready'}</strong><p>{busy?'Results will appear here as each model finishes.':'Select a model, then restore your photograph.'}</p></>:<><div className="empty-icon"><ScanLine size={40}/></div><strong>Your restored whiteboard will appear here</strong><p>Upload or capture a photograph to get started. Compare the original and restored image before using its contents.</p></>}</div>}
+          {result&&file?<><div className="result-focus"><div><span className="focus-kicker">{isRecommended?'VALIDATION-SELECTED MODEL':compareRun&&busy?'AVAILABLE RESULT':'SELECTED RESULT'}</span><h3>{result.model.name}</h3><p>{isRecommended?'Selected using the original validation experiment, not a score calculated for this photograph.':compareRun&&busy&&recommended?'Results appear progressively. The validation-selected '+recommended.name+' will be highlighted when ready, unless you choose a result yourself.':'Inspect the writing and compare against the original before choosing a download.'}</p></div>{compareRun&&recommended&&results.some(r=>r.model.id===recommended.id)&&!isRecommended&&<Button variant="outline" onClick={()=>{manualChoice.current=true;setActive(recommended.id)}}>Show recommended</Button>}</div><div className="result-tabs">{results.map(r=><ResultTab key={r.model.id} result={r} active={r.model.id===result.model.id} recommended={r.model.id===config?.research_default} onClick={()=>{manualChoice.current=true;setActive(r.model.id)}}/>)}</div><Comparison file={file} result={result}/><div className="metric-grid"><div><small>Inference time</small><strong>{result.inference===null?'Not reported':formatTime(result.inference)}</strong></div><div><small>Request time</small><strong>{formatTime(result.elapsed)}</strong></div><div><small>Output resolution</small><strong>{result.width&&result.height?result.width+' × '+result.height:'Not reported'}</strong></div></div></>:<div className="empty-result">{file?<><img src={original} alt="Original input awaiting restoration" className="max-h-[310px] max-w-full object-contain rounded-xl"/><strong>{busy?'Restoration in progress':'Original photograph ready'}</strong><p>{busy?'Results will appear here as each model finishes.':'Compare all three, or choose one model for a faster check.'}</p></>:<><div className="empty-icon"><ScanLine size={40}/></div><strong>Your restored whiteboard will appear here</strong><p>Upload or capture a photograph to get started. Compare the original and restored image before using its contents.</p></>}</div>}
         </section>
       </div>
       <div className="notice caution mt-5"><CircleAlert size={19}/><p><strong>Check the original.</strong> AI restoration can alter or invent marker strokes, especially where glare completely obscures writing. Results are not guaranteed to preserve equations or text.</p></div>
