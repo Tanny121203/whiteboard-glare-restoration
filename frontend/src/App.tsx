@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowLeft, ArrowLeftRight, Camera, Check, CircleAlert, ImagePlus, Layers, LoaderCircle, Minus, Plus, RefreshCw, ScanLine, Settings2, SwitchCamera, X } from 'lucide-react'
 import { Button } from './components/ui/button'
-import { connect, errorText, restore, type Config, type Health, type Result } from './api'
+import { configureBackend, connect, errorText, restore, type Config, type Health, type Result } from './api'
 
 type Stage = 'capture'|'review'|'results'|'compare'
 type InstallPrompt = Event & {prompt:()=>Promise<void>;userChoice:Promise<{outcome:string}>}
@@ -19,6 +19,7 @@ export default function App(){
   const [stage,setStage]=useState<Stage>('capture')
   const [file,setFile]=useState<File|null>(null),[config,setConfig]=useState<Config|null>(null),[health,setHealth]=useState<Health|null>(null)
   const [connected,setConnected]=useState(false),[checking,setChecking]=useState(false),[connection,setConnection]=useState('')
+  const [showConnection,setShowConnection]=useState(false),[serverUrl,setServerUrl]=useState(import.meta.env.VITE_API_URL||''),[serverKey,setServerKey]=useState('')
   const [mode,setMode]=useState('all'),[options,setOptions]=useState(false)
   const [results,setResults]=useState<Result[]>([]),[active,setActive]=useState(''),[errors,setErrors]=useState<string[]>([]),[inputError,setInputError]=useState('')
   const [busy,setBusy]=useState(false),[current,setCurrent]=useState(''),[finished,setFinished]=useState(0),[total,setTotal]=useState(0),[elapsed,setElapsed]=useState(0),[stopping,setStopping]=useState(false)
@@ -84,9 +85,10 @@ export default function App(){
   const filename=(file?.name.replace(/\.[^.]+$/,'')||'whiteboard')+'-'+result?.model.id+'.png'
   const modelName=config?.models.find(m=>m.id===mode)?.name||'One model'
   return <div className="app-shell">
-    <header className="app-header"><div className="brand"><span className="brand-icon"><ScanLine size={21}/></span><div><b>Clearboard<span>.</span></b><small>Whiteboard restoration</small></div></div><div className="header-actions">{install&&<Button variant="ghost" aria-label="Install app" onClick={async()=>{await install.prompt();await install.userChoice;setInstall(null)}}><ArrowDownToLine size={18}/></Button>}<button className={'connection '+(connected?'online':'')} onClick={()=>void check()} disabled={checking} title={connection||'Check server connection'}><span/>{checking?'Checking':connected?'Online':'Offline'}<RefreshCw size={12}/></button></div></header>
+    <header className="app-header"><div className="brand"><span className="brand-icon"><ScanLine size={21}/></span><div><b>Clearboard<span>.</span></b><small>Whiteboard restoration</small></div></div><div className="header-actions">{install&&<Button variant="ghost" aria-label="Install app" onClick={async()=>{await install.prompt();await install.userChoice;setInstall(null)}}><ArrowDownToLine size={18}/></Button>}<button className={'connection '+(connected?'online':'')} onClick={()=>setShowConnection(v=>!v)} disabled={busy||checking} title="Configure inference server"><span/>{checking?'Checking':connected?'Online':'Offline'}<RefreshCw size={12}/></button></div></header>
     <main className="app-main">
-      {!connected&&!checking&&<div className="compact-notice" role="alert"><CircleAlert size={16}/><span>Server unavailable. <button onClick={()=>void check()}>Reconnect</button> before restoring.</span></div>}
+      {!connected&&!checking&&<div className="compact-notice" role="alert"><CircleAlert size={16}/><span>Server unavailable. <button onClick={()=>setShowConnection(true)}>Connect</button> before restoring.</span></div>}
+      {showConnection&&<form className="options-panel connection-panel" onSubmit={e=>{e.preventDefault();try{configureBackend(serverUrl,serverKey);setShowConnection(false);void check()}catch(err){setConnection(errorText(err));setConnected(false)}}}><label htmlFor="server-url">Inference server (HTTPS tunnel URL)</label><input id="server-url" type="url" value={serverUrl} onChange={e=>setServerUrl(e.target.value)} placeholder="https://example.trycloudflare.com"/><label htmlFor="server-key">Presentation access key</label><input id="server-key" type="password" autoComplete="off" value={serverKey} onChange={e=>setServerKey(e.target.value)}/><p className="small-note">Only use the server address and access key supplied by your presenter. Leave both empty for local development. The key is not saved after reloading.</p>{connection&&connection!=='Connected'&&<small>{connection}</small>}<Button type="submit" disabled={busy||checking}>Connect</Button><Button type="button" variant="ghost" onClick={()=>setShowConnection(false)}>Close</Button></form>}
       <input ref={input} type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" aria-label="Upload photograph" onChange={e=>{accept(e.target.files?.[0]);e.target.value=''}} disabled={busy}/>
       <input ref={nativeCamera} type="file" className="sr-only" accept="image/*" capture="environment" aria-label="Use device camera" onChange={e=>{accept(e.target.files?.[0]);e.target.value=''}} disabled={busy}/>
       {stage==='capture'?<>

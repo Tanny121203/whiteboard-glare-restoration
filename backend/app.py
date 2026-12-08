@@ -1,8 +1,8 @@
-import os, sys, json, io, time, threading, gc, logging
+import os, sys, json, io, time, threading, gc, logging, secrets
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, File, UploadFile, HTTPException
-from fastapi.responses import Response, HTMLResponse
+from fastapi import FastAPI, File, UploadFile, HTTPException, Request
+from fastapi.responses import Response, HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -14,6 +14,13 @@ MAX_BYTES = 12 * 1024 * 1024
 MAX_PIXELS = 24_000_000
 NAMES = {"resnet18_cgan": "ResNet18 GAN", "residual_ddpm": "Residual DDPM", "swinir": "SwinIR"}
 log = logging.getLogger("uvicorn.error")
+DEMO_KEY = os.getenv("WB_DEMO_KEY", "").strip()
+if DEMO_KEY and len(DEMO_KEY) < 24:
+    raise RuntimeError("WB_DEMO_KEY must contain at least 24 characters")
+JOB_TTL = 900
+jobs = {}
+job_lock = threading.Lock()
+job_slot = threading.Lock()
 
 class Engine:
     def __init__(self, package):
@@ -86,6 +93,16 @@ async def lifespan(app):
 
 app = FastAPI(title="Whiteboard Restoration API", version="0.1.1", lifespan=lifespan)
 origins = [x.strip() for x in os.getenv("WB_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()]
+@app.middleware("http")
+async def demo_access(request: Request, call_next):
+    if DEMO_KEY and request.method != "OPTIONS":
+        supplied = request.headers.get("X-Demo-Key", "")
+        if not secrets.compare_digest(supplied.encode("utf-8"), DEMO_KEY.encode("utf-8")):
+            return JSONResponse({"detail":"Presentation access key required."}, status_code=401, headers={"Cache-Control":"no-store"})
+        if request.url.path.startswith("/api/restore/"):
+            return JSONResponse({"detail":"Use the asynchronous job API in presentation mode."}, status_code=403)
+    return await call_next(request)
+
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET","POST"], allow_headers=["*"], expose_headers=["X-Model","X-Inference-Seconds","X-Processing-Seconds","X-Model-Cached","X-Output-Width","X-Output-Height","X-Device"])
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -95,7 +112,7 @@ def demo():
 @app.get("/health")
 def health():
     e = app.state.engine
-    return {"status":"ready","device":str(e.device),"weights_verified":True,"loaded_model":e.current_key,"profile":e.profile,"note":"Weights verified at startup; each model loads on demand."}
+    return {"status":"ready","device":str(e.device),"weights_verified":True,"loaded_model":e.current_key,"profile":e.profile,"jobs_supported":True,"note":"Weights verified at startup; each model loads on demand."}
 
 @app.get("/api/models")
 def models():
@@ -116,8 +133,7 @@ def decode(data):
     except (UnidentifiedImageError, OSError, ValueError):
         raise HTTPException(400,"Invalid or unreadable image.")
 
-@app.post("/api/restore/{model_id}", response_class=Response, responses={200:{"content":{"image/png":{}},"description":"Restored PNG"}})
-async def restore(model_id: str, file: UploadFile = File(...)):
+async def read_photo(model_id, file):
     if model_id not in NAMES:
         raise HTTPException(404,"Unknown model")
     try:
@@ -126,10 +142,13 @@ async def restore(model_id: str, file: UploadFile = File(...)):
         await file.close()
     if len(data) > MAX_BYTES:
         raise HTTPException(413,"Maximum upload size is 12 MiB.")
-    a = await run_in_threadpool(decode, data)
+    return data
+
+def make_result(model_id, data):
+    a = decode(data)
     e = app.state.engine
     try:
-        out, seconds, total, cached = await run_in_threadpool(e.restore, model_id, a)
+        out, seconds, total, cached = e.restore(model_id, a)
     except HTTPException:
         raise
     except Exception:
@@ -137,8 +156,91 @@ async def restore(model_id: str, file: UploadFile = File(...)):
         raise HTTPException(500,"Model inference failed. Check backend logs.")
     buf = io.BytesIO()
     Image.fromarray(out).save(buf, format="PNG")
-    return Response(buf.getvalue(), media_type="image/png", headers={
+    return buf.getvalue(), {
         "Cache-Control":"no-store","X-Model":model_id,
         "X-Inference-Seconds":f"{seconds:.3f}","X-Processing-Seconds":f"{total:.3f}",
         "X-Model-Cached":str(cached).lower(),"X-Device":str(e.device),
-        "X-Output-Width":str(out.shape[1]),"X-Output-Height":str(out.shape[0])})
+        "X-Output-Width":str(out.shape[1]),"X-Output-Height":str(out.shape[0])}
+
+
+@app.post("/api/restore/{model_id}", response_class=Response)
+async def restore(model_id: str, file: UploadFile = File(...)):
+    if not job_slot.acquire(blocking=False):
+        await file.close()
+        raise HTTPException(429, "Another restoration is running.")
+    try:
+        data = await read_photo(model_id, file)
+        png, headers = await run_in_threadpool(make_result, model_id, data)
+        return Response(png, media_type="image/png", headers=headers)
+    finally:
+        job_slot.release()
+
+def prune_jobs():
+    now = time.monotonic()
+    for key in list(jobs):
+        if jobs[key]["state"] != "running" and now - jobs[key]["updated"] > JOB_TTL:
+            del jobs[key]
+    while len(jobs) >= 8:
+        oldest = min((key for key in jobs if jobs[key]["state"] != "running"), key=lambda key: jobs[key]["updated"], default=None)
+        if oldest is None:
+            break
+        del jobs[oldest]
+
+def execute_job(job_id, model_id, data):
+    try:
+        png, headers = make_result(model_id, data)
+        result = {"state":"done", "png":png, "headers":headers}
+    except HTTPException as exc:
+        result = {"state":"error", "detail":str(exc.detail)}
+    except Exception:
+        log.exception("Background inference failed")
+        result = {"state":"error", "detail":"Model inference failed. Check backend logs."}
+    finally:
+        with job_lock:
+            jobs[job_id] = dict(result, updated=time.monotonic())
+        job_slot.release()
+
+@app.post("/api/jobs/{model_id}", status_code=202)
+async def submit_job(model_id: str, file: UploadFile = File(...)):
+    if not job_slot.acquire(blocking=False):
+        await file.close()
+        raise HTTPException(429, "Another restoration is running. Try again when it finishes.")
+    job_id = None
+    try:
+        data = await read_photo(model_id, file)
+        job_id = secrets.token_urlsafe(24)
+        with job_lock:
+            prune_jobs()
+            jobs[job_id] = {"state":"running","updated":time.monotonic()}
+        worker = threading.Thread(target=execute_job, args=(job_id, model_id, data), daemon=True)
+        worker.start()
+        return JSONResponse({"id":job_id,"state":"running"}, status_code=202, headers={"Cache-Control":"no-store"})
+    except BaseException:
+        if job_id:
+            with job_lock:
+                jobs.pop(job_id, None)
+        job_slot.release()
+        raise
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str):
+    with job_lock:
+        job = jobs.get(job_id)
+        if not job or (job["state"] != "running" and time.monotonic()-job["updated"] > JOB_TTL):
+            jobs.pop(job_id, None)
+            raise HTTPException(404, "Job expired or not found.")
+        payload = {"state":job["state"]}
+        if job["state"] == "error":
+            payload["detail"] = job["detail"]
+    return JSONResponse(payload, headers={"Cache-Control":"no-store"})
+
+@app.get("/api/jobs/{job_id}/result")
+def job_result(job_id: str):
+    with job_lock:
+        job = jobs.get(job_id)
+        if not job or (job["state"] != "running" and time.monotonic()-job["updated"] > JOB_TTL):
+            jobs.pop(job_id, None)
+            raise HTTPException(404, "Job expired or not found.")
+        if job["state"] != "done":
+            raise HTTPException(409, "Result not ready.")
+        return Response(job["png"], media_type="image/png", headers=job["headers"])

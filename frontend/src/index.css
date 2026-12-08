@@ -16,3 +16,5 @@
 @media(max-width:420px){.app-shell{padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right))}.app-main{border-radius:16px;padding:9px;gap:7px}.app-header{padding:8px 3px}.stage-title h1{font-size:25px}.brand b{font-size:18px}.app-footer{font-size:9px}.stage-bar{font-size:12px}.stage-bar button{font-size:12px}.shutter{width:60px;height:60px}.capture-controls{padding:2px 0}.capture-empty{gap:7px}}
 @media(max-height:600px){.app-header{padding:6px 0}.app-main{gap:6px;padding:8px}.app-footer{display:none}.stage-title p{display:none}.stage-title h1{font-size:23px}.viewfinder,.photo-area{min-height:100px}.capture-controls{padding:0}.shutter{width:50px;height:50px}.capture-empty{gap:4px}.capture-empty>svg{width:32px;height:32px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+.connection-panel input{border:1px solid #cbd8ce;background:white;border-radius:8px;padding:9px;font-size:13px;width:100%;min-width:0}.connection-panel{flex:none}
