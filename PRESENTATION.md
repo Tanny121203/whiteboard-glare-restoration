@@ -1,6 +1,6 @@
 # Temporary presentation deployment
 
-Keep the backend bound to 127.0.0.1. Set WB_DEMO_KEY to a random secret of at least 24 characters and WB_CORS_ORIGINS to the exact Netlify HTTPS origin before starting the server. Never put the access key in Git, Netlify build variables, or a URL. Share only with authorized presentation participants. Without a key, do not start a public tunnel.
+Keep the backend bound to 127.0.0.1. Set WB_DEMO_KEY to the existing private presentation access key (at least 24 characters) and WB_CORS_ORIGINS to the exact Netlify HTTPS origin before starting the server. Do not regenerate the key on routine restarts; rotate it only if lost or compromised. See the [root README](README.md#online-presentation) for the host-only restart commands and connection instructions. Never put the access key in Git, Netlify build variables, or a URL. Share only with authorized presentation participants. Without a key, do not start a public tunnel.
 
 The Netlify frontend has a connection form accessible via its Online/Offline control. Enter the HTTPS Quick Tunnel origin and the access key, then Connect. Credentials live only in browser memory. Refreshing requires reentry. Local development without a tunnel uses blank fields.
 
