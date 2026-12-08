@@ -1,3 +1,4 @@
+import profile
 import os, sys, json, io, time, threading, gc, logging, secrets
 from pathlib import Path
 from contextlib import asynccontextmanager
@@ -42,11 +43,15 @@ class Engine:
         self.wb, self.six = wb, six
         self.settings = self.selection["settings"].copy()
         profile = os.getenv("WB_PROFILE", "auto")
-        if profile not in {"auto", "preview", "research"}:
-            raise ValueError("WB_PROFILE must be auto, preview or research")
+        if profile not in {"auto", "preview", "balanced", "research"}:
+            raise ValueError("WB_PROFILE must be auto, preview, balanced or research")
+
         self.profile = "preview" if profile == "auto" and self.device.type == "cpu" else "research" if profile == "auto" else profile
+
         if self.profile == "preview":
             self.settings.update(max_edge=256, tile=128, overlap=32, steps=5, amp=False)
+        elif self.profile == "balanced":
+            self.settings.update(max_edge=512, tile=128, overlap=32, steps=10, amp=False)
         self.paths = {}
         for key in NAMES:
             path = package / "weights" / f"{key}_v3_best.pt"
